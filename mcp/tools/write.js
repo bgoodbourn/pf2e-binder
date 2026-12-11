@@ -341,7 +341,7 @@ export function registerWriteTools(server) {
         hp: z.number().int().optional(), fort: z.number().int().optional(), ref: z.number().int().optional(),
         will: z.number().int().optional(),
         abilities: z.object({ str: z.number(), dex: z.number(), con: z.number(), int: z.number(), wis: z.number(), cha: z.number() }).optional(),
-        skills: z.array(z.tuple([z.string(), z.number()])).optional().describe("[[\"Stealth\", 9], …]"),
+        skills: z.array(z.object({ name: z.string(), mod: z.number() })).optional().describe("[{\"name\": \"Stealth\", \"mod\": 9}, …]"),
         speed: z.string().optional(),
         languages: z.array(z.string()).optional(),
         attacks: z.array(z.string()).optional().describe("One line each, e.g. \"Melee — dagger +9 (agile), 1d4+3\""),
@@ -357,7 +357,8 @@ export function registerWriteTools(server) {
         hp: f.hp ?? null, fort: f.fort ?? null, ref: f.ref ?? null, will: f.will ?? null, notes: f.notes || "",
         source: "added by Claude",
       };
-      for (const k of ["abilities", "skills", "speed", "languages", "attacks", "spells"]) if (f[k] != null) npc[k] = f[k];
+      for (const k of ["abilities", "speed", "languages", "attacks", "spells"]) if (f[k] != null) npc[k] = f[k];
+      if (f.skills != null) npc.skills = f.skills.map((s) => [s.name, s.mod]); // the sheet stores [name, mod] pairs
       const { summary } = await patchOverlay(scenario_id, async (body) => ({
         patch: { customNpcs: [...body.customNpcs, npc] },
         summary: `added custom NPC "${f.name}"`,
