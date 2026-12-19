@@ -26,3 +26,17 @@ test("external ids never look like editor counter ids", () => {
   for (let i = 0; i < 200; i++) assert.ok(!isCounterId(newExternalId()));
   assert.ok(isCounterId("b12") && isCounterId("page3") && !isCounterId("m-b12"));
 });
+
+test("roll block keeps its own fields and cleans its results", () => {
+  const b = normalizeBlock({ type: "roll", stat: "will", dc: "15", stamp: "9:02 pm", junk: 1, results: [{ pcId: "a", name: "A", mod: "7", die: 25, x: 1 }, null, { pcId: "b", name: "B", mod: -1, die: 0 }] }, "m-1");
+  assert.equal(b.stat, "will");
+  assert.equal(b.dc, 15);
+  assert.equal(b.stamp, "9:02 pm");
+  assert.equal(b.junk, undefined);
+  assert.deepEqual(b.results, [{ pcId: "a", name: "A", mod: 7, die: 20 }, { pcId: "b", name: "B", mod: -1, die: 1 }]);
+  const blank = normalizeBlock({ type: "roll" }, "m-2");
+  assert.equal(blank.stat, "perception");
+  assert.equal(blank.dc, null);
+  assert.deepEqual(blank.results, []);
+  assert.match(blank.stamp, /\d:\d\d (am|pm)/);
+});

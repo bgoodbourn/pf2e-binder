@@ -3,7 +3,7 @@
  * store.patchOverlay, recorded in overlay_history, and appears live in an
  * open binder tab. The published scenario text itself is never modified. */
 import { z } from "zod";
-import { normalizeBlock, newExternalId, GM_BLOCK_KINDS } from "../../src/lib/gmnotes-util.js";
+import { normalizeBlock, newExternalId, GM_AUTHOR_KINDS } from "../../src/lib/gmnotes-util.js";
 import { setNpcEdit, NPC_TEXT_FIELDS } from "../../src/lib/npcs.js";
 import { combatantFromNpc, combatantFromCreature, buildScenarioEncounters, stripSeededMaps } from "../../src/lib/combatants.js";
 import { uid } from "../../src/lib/pf2e.js";
@@ -24,7 +24,7 @@ const linkItem = z.object({
 });
 
 const blockSchema = z.object({
-  type: z.enum(GM_BLOCK_KINDS).describe(
+  type: z.enum(GM_AUTHOR_KINDS).describe(
     "heading = section heading; p = paragraph; read = read-aloud box; check = skill check with four outcome tiers; " +
     "qa = 'if the players ask' question/answer table; links = chips linking NPCs, encounters, pages or urls; " +
     "note = timestamped live note"),

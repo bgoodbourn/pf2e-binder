@@ -21,6 +21,11 @@ export function makeNoteBlock(id, text) {
   return { id, type: "note", text, stamp: gmStamp() };
 }
 
+// Canonical roll block: one d20 per PC, taken at the table.
+export function makeRollBlock(id, stat, dc, results) {
+  return { id, type: "roll", stat, dc: dc ?? null, stamp: gmStamp(), results };
+}
+
 // Fixed labels + dot counts for a skill check's four outcome tiers. Only each
 // tier's `text` is editable; the editor renders label/dots from here.
 export const GM_CHECK_TIERS = [
@@ -30,7 +35,9 @@ export const GM_CHECK_TIERS = [
   { label: "crit failure", dotsOn: 1 },
 ];
 
-export const GM_BLOCK_KINDS = ["heading", "p", "read", "check", "qa", "links", "note"];
+export const GM_BLOCK_KINDS = ["heading", "p", "read", "check", "qa", "links", "note", "roll"];
+// Rolls only come from dice thrown at the table, so other writers can't create them.
+export const GM_AUTHOR_KINDS = GM_BLOCK_KINDS.filter((k) => k !== "roll");
 
 // A blank block of the given type (the editor's "add block" menu).
 export function gmNewBlock(id, type) {
@@ -42,11 +49,18 @@ export function gmNewBlock(id, type) {
     case "qa": return { id, type: "qa", qaTitle: "if the players ask…", rows: [{ q: "", a: "" }, { q: "", a: "" }] };
     case "links": return { id, type: "links", items: [] };
     case "note": return makeNoteBlock(id, "");
+    case "roll": return makeRollBlock(id, "perception", null, []);
     default: return { id, type: "p", text: "" };
   }
 }
 
 const str = (v) => (v == null ? "" : String(v));
+const int = (v) => Math.trunc(Number(v)) || 0;
+
+function normalizeRollResult(r) {
+  if (!r || typeof r !== "object") return null;
+  return { pcId: str(r.pcId), name: str(r.name), mod: int(r.mod), die: Math.min(20, Math.max(1, int(r.die) || 1)) };
+}
 
 // Canonical link item: an in-binder reference ({type,name,refId}) or a url.
 export function normalizeLinkItem(it) {
@@ -94,6 +108,14 @@ export function normalizeBlock(partial, id) {
     case "links":
       b.items = (Array.isArray(p.items) ? p.items : []).map(normalizeLinkItem).filter(Boolean);
       break;
+    case "roll": {
+      b.stat = str(p.stat) || "perception";
+      const dc = int(p.dc);
+      b.dc = dc >= 1 && dc <= 99 ? dc : null;
+      if (p.stamp) b.stamp = str(p.stamp);
+      b.results = (Array.isArray(p.results) ? p.results : []).map(normalizeRollResult).filter(Boolean);
+      break;
+    }
   }
   return b;
 }

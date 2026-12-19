@@ -3,14 +3,16 @@
  *
  *  A left rail of pages (each with optional forks), a prep/run mode toggle,
  *  search, and a document of editable blocks (heading, paragraph, read-aloud,
- *  skill check, q&a, links, live note). Text edits mutate a working model and
+ *  skill check, q&a, links, live note, party roll). Text edits mutate a working model and
  *  debounce-save to the per-scenario overlay; structural changes re-render.
  *
  *  Only GmNotes is consumed outside this module.
  * ==================================================================== */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Sym } from "./icons.jsx";
-import { gmStamp, gmNewBlock, isCounterId, gmPageTree, gmResolveDrop, gmMovePage } from "../lib/gmnotes-util.js";
+import { gmStamp, gmNewBlock, makeRollBlock, isCounterId, gmPageTree, gmResolveDrop, gmMovePage } from "../lib/gmnotes-util.js";
+import { ROLL_TOP, ROLL_MORE, ROLL_STATS, matchStat, parseDc, rollParty, rollView } from "../lib/rolls.js";
+import { d20 } from "../lib/pf2e.js";
 import { merge3, deepEqual } from "../data/merge.js";
 
 const gmClone = (x) => JSON.parse(JSON.stringify(x || []));
@@ -87,11 +89,11 @@ function GmEditable({ value, editable, tag = "div", className, style, placeholde
   );
 }
 
-function GmDots({ n }) {
+function GmDots({ n, color = "#111" }) {
   return (
     <span style={{ display: "inline-flex", gap: 3, marginRight: 1 }}>
       {[0, 1, 2, 3].map((k) => (
-        <span key={k} style={{ width: 6, height: 6, borderRadius: "50%", border: "1.3px solid #111", background: k < n ? "#111" : "transparent", display: "inline-block" }} />
+        <span key={k} style={{ width: 6, height: 6, borderRadius: "50%", border: `1.3px solid ${color}`, background: k < n ? color : "transparent", display: "inline-block" }} />
       ))}
     </span>
   );
@@ -231,11 +233,106 @@ function GmLinkPicker({ npcs, encounters, pageEntries, onPick, onClose }) {
   );
 }
 
+const ROLL_WORDS = ["crit fail", "fail", "success", "crit"];
+const ROLL_MISS = "#6c6455";
+
+/* A saved party roll: one cell per PC, best total first. */
+function GmRollLine({ block, onReroll, onDelete }) {
+  const rows = rollView(block);
+  const dc = parseDc(block.dc);
+  return (
+    <div className="gmn-roll">
+      <span style={gmLiveBadge}>roll</span>
+      <div className="gmn-roll-what">
+        <span className="gmn-roll-stat">{block.stat}</span>
+        <span className="gmn-roll-dc">{dc == null ? "totals" : `dc ${dc}`}</span>
+      </div>
+      <div className="gmn-roll-cells">
+        {rows.map((r) => {
+          const miss = r.degree != null && r.degree < 2;
+          return (
+            <div key={r.i} className={`gmn-roll-cell${miss ? " miss" : ""}`} title={`${r.name} · d20 ${r.die} ${r.mod < 0 ? "−" : "+"} ${Math.abs(r.mod)}`}>
+              <span className="gmn-roll-name">{r.name}</span>
+              <span className="gmn-roll-total">{r.total}</span>
+              {r.degree != null && (
+                <span className="gmn-roll-deg">
+                  <GmDots n={r.degree + 1} color={miss ? ROLL_MISS : "#111"} />
+                  {r.nat ? `nat ${r.nat}` : ROLL_WORDS[r.degree]}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {block.stamp && <span className="gmn-note-stamp">{block.stamp}</span>}
+      <button className="gmn-roll-btn" title="roll again" onClick={onReroll}>↻</button>
+      <button className="gmn-notedel" title="delete roll" onClick={onDelete}>✕</button>
+    </div>
+  );
+}
+
+/* Pick a stat and an optional DC, then roll for the whole party. */
+function GmRollComposer({ count, initialStat, initialDc, onRoll, onCancel }) {
+  const [stat, setStat] = useState(initialStat);
+  const [dc, setDc] = useState(initialDc == null ? "" : String(initialDc));
+  const [more, setMore] = useState(ROLL_MORE.includes(initialStat));
+  const dcRef = useRef(null);
+  useEffect(() => { dcRef.current?.focus(); }, []);
+
+  // Focus goes back to the DC box after a pick so digits and enter keep working.
+  const pick = (key) => {
+    setStat(key);
+    if (ROLL_MORE.includes(key)) setMore(true);
+    dcRef.current?.focus();
+  };
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); onCancel(); return; }
+    if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); onRoll(stat, parseDc(dc)); return; }
+    if (/^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const hits = ROLL_STATS.filter((k) => k[0] === e.key.toLowerCase());
+      if (!hits.length) return;
+      e.preventDefault();
+      pick(hits[(hits.indexOf(stat) + 1) % hits.length]);
+    }
+  };
+  const chip = (key) => (
+    <button key={key} type="button" className={`gmn-rollc-chip${key === stat ? " on" : ""}`} aria-pressed={key === stat} onClick={() => pick(key)}>{key}</button>
+  );
+
+  if (!count)
+    return (
+      <div className="gmn-rollc">
+        <div className="gmn-rollc-row">
+          <span style={gmLiveBadge}>roll</span>
+          <span className="gmn-rollc-empty">no party yet. import characters in the characters tab.</span>
+          <button className="gmn-notedel" style={{ marginLeft: "auto" }} title="cancel" onClick={onCancel}>✕</button>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="gmn-rollc" onKeyDown={onKeyDown}>
+      <div className="gmn-rollc-row">
+        <span style={{ ...gmLiveBadge, marginRight: 6 }}>roll</span>
+        {ROLL_TOP.map(chip)}
+        <button type="button" className="gmn-rollc-moretoggle" aria-expanded={more} onClick={() => { setMore((m) => !m); dcRef.current?.focus(); }}>{more ? "less" : "more"}</button>
+        <label className="gmn-rollc-dc">
+          dc
+          <input ref={dcRef} inputMode="numeric" placeholder="–" value={dc} onChange={(e) => setDc(e.target.value.replace(/\D/g, "").slice(0, 2))} />
+        </label>
+        <button type="button" className="gmn-rollc-go" onClick={() => onRoll(stat, parseDc(dc))}>roll</button>
+        <button className="gmn-notedel" title="cancel" onClick={onCancel}>✕</button>
+      </div>
+      {more && <div className="gmn-rollc-row gmn-rollc-more">{ROLL_MORE.map(chip)}</div>}
+    </div>
+  );
+}
+
 /* eslint-disable react-hooks/immutability -- GM notes deliberately mutates the
  * working model in place for cursor-stable contenteditable, then forces a
  * re-render with a fresh array ref on structural changes. No React Compiler
  * runs in this build, so this uncontrolled-input pattern is safe. */
-export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange, onPersist, npcs = [], encounters = [], onOpenNpc, onOpenEncounter }) {
+export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange, onPersist, npcs = [], encounters = [], pcs = [], onOpenNpc, onOpenEncounter }) {
   // Working model in state (read during render → lint-safe). Text edits mutate
   // block objects in place WITHOUT setState (no re-render → cursor stays put);
   // structural changes call setPages. `latest` mirrors the model for saves.
@@ -257,6 +354,8 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
   const [search, setSearch] = useState("");
   const [menuAt, setMenuAt] = useState(null);
   const [composerAt, setComposerAt] = useState(null);
+  const [rollAt, setRollAt] = useState(null); // gap index with the roll composer open
+  const [lastStat, setLastStat] = useState("perception"); // state, not a ref: the composer reads it while rendering
   const [dragId, setDragId] = useState(null);
   const [dropHint, setDropHint] = useState(null); // { overId, zone, dest } while dragging
   const [collapsed, setCollapsed] = useState(() => gmReadCollapsed(scenarioId));
@@ -375,7 +474,7 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
   const goPage = (pid) => {
     const pg = pages.find((p) => p.id === pid);
     if (pg) expand(pg.id, ...(pg.group === "fork" ? [pg.parentId] : []));
-    setActiveId(pid); setMenuAt(null); setComposerAt(null); setLinkPickerAt(null); setSearch("");
+    setActiveId(pid); setMenuAt(null); setComposerAt(null); setRollAt(null); setLinkPickerAt(null); setSearch("");
   };
   // Rail click: select an unselected page (opening it if collapsed); clicking
   // the already-selected parent toggles its sub-pages.
@@ -383,8 +482,8 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
     if (pg.id !== shownId) goPage(pg.id);
     else if (hasSubs) toggleCollapsed(pg.id);
   };
-  const openMenu = (i) => { setComposerAt(null); setLinkPickerAt(null); setMenuAt((cur) => (cur === i ? null : i)); };
-  const startNote = (i) => { focusComposer.current = true; setMenuAt(null); setComposerAt(i); };
+  const openMenu = (i) => { setComposerAt(null); setRollAt(null); setLinkPickerAt(null); setMenuAt((cur) => (cur === i ? null : i)); };
+  const startNote = (i) => { focusComposer.current = true; setMenuAt(null); setRollAt(null); setComposerAt(i); };
 
   // mutate active.blocks in place, then re-render with a fresh array ref
   const commitStructural = (immediate = true) => {
@@ -445,6 +544,28 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
     setComposerAt(null);
     if (t) commitStructural();
   };
+  const isLive = (b) => b.type === "note" || b.type === "roll"; // made at the table, not in prep
+  const startRoll = (i) => { setMenuAt(null); setComposerAt(null); setRollAt(i); };
+  // A roll under a prepared check starts from that check's stat and DC.
+  const rollDefaults = (i) => {
+    let j = i - 1;
+    while (j >= 0 && isLive(active.blocks[j])) j--;
+    const above = active.blocks[j];
+    if (above && above.type === "check") return { stat: matchStat(above.skill) || lastStat, dc: parseDc(above.dc) };
+    return { stat: lastStat, dc: null };
+  };
+  const commitRoll = (i, stat, dc) => {
+    setRollAt(null);
+    if (!pcs.length) return;
+    setLastStat(stat);
+    active.blocks.splice(i, 0, makeRollBlock(uid(), stat, dc, rollParty(pcs, stat)));
+    commitStructural();
+  };
+  const reroll = (b) => {
+    b.results = b.results.map((r) => ({ ...r, die: d20() }));
+    b.stamp = gmStamp();
+    commitStructural();
+  };
   const onNoteKey = (e, i) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitNote(i, e.currentTarget.textContent); }
     else if (e.key === "Escape") { e.preventDefault(); setComposerAt(null); }
@@ -454,7 +575,7 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
     const pid = uid("page");
     const next = [...pages, { id: pid, title: "new page", group: "main", blocks: [] }];
     setPages(next);
-    setActiveId(pid); setMode("prep"); setMenuAt(null); setComposerAt(null); setSearch("");
+    setActiveId(pid); setMode("prep"); setMenuAt(null); setComposerAt(null); setRollAt(null); setSearch("");
     save(next, true);
   };
   const addFork = (pageId) => {
@@ -465,7 +586,7 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
     next.splice(j, 0, { id: fid, title: "new fork", group: "fork", parentId: pageId, blocks: [] });
     setPages(next);
     expand(pageId);
-    setActiveId(fid); setMode("prep"); setMenuAt(null); setComposerAt(null); setSearch("");
+    setActiveId(fid); setMode("prep"); setMenuAt(null); setComposerAt(null); setRollAt(null); setSearch("");
     save(next, true);
   };
   const deletePage = (pid) => {
@@ -477,7 +598,7 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
     setPages(next);
     let nid = activeId;
     if (removeIds.indexOf(nid) !== -1) nid = next[0]?.id ?? null;
-    setActiveId(nid); setMenuAt(null); setComposerAt(null);
+    setActiveId(nid); setMenuAt(null); setComposerAt(null); setRollAt(null);
     save(next, true);
   };
 
@@ -548,6 +669,7 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
       (page.blocks || []).forEach((b) => {
         if (b.text) push(page, b.type === "read" ? "read-aloud" : b.type === "note" ? "live note" : "note", b.text);
         if (b.type === "check") { push(page, "check", b.skill); b.tiers.forEach((t) => push(page, "check · " + t.label, t.text)); }
+        if (b.type === "roll") push(page, "roll", b.stat + (b.dc ? " dc " + b.dc : ""));
         if (b.type === "qa") { push(page, "q&a", b.qaTitle); b.rows.forEach((r) => { push(page, "q&a", r.q); push(page, "q&a", r.a); }); }
       });
     });
@@ -574,15 +696,31 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
         </div>
       );
     }
+    if (composerAt === index)
+      return (
+        <div className="gmn-composer">
+          <span style={gmLiveBadge}>live note</span>
+          <div id="gm-live-composer" contentEditable suppressContentEditableWarning onKeyDown={(e) => onNoteKey(e, index)} data-ph="type a live note — enter to save, esc to cancel" style={{ flex: 1, fontSize: 13.5, color: "#3a3a38", lineHeight: 1.5, minHeight: 20 }} />
+        </div>
+      );
+    if (rollAt === index) {
+      const d = rollDefaults(index);
+      return (
+        <GmRollComposer
+          count={pcs.length}
+          initialStat={d.stat}
+          initialDc={d.dc}
+          onRoll={(stat, dc) => commitRoll(index, stat, dc)}
+          onCancel={() => setRollAt(null)}
+        />
+      );
+    }
     return (
-      <div style={{ position: "relative" }}>
-        <div className="gmn-notezone" onClick={() => startNote(index)}>＋ live note</div>
-        {composerAt === index && (
-          <div className="gmn-composer">
-            <span style={gmLiveBadge}>live note</span>
-            <div id="gm-live-composer" contentEditable suppressContentEditableWarning onKeyDown={(e) => onNoteKey(e, index)} data-ph="type a live note — enter to save, esc to cancel" style={{ flex: 1, fontSize: 13.5, color: "#3a3a38", lineHeight: 1.5, minHeight: 20 }} />
-          </div>
-        )}
+      <div className="gmn-notezone" onClick={() => startNote(index)}>
+        <span>＋ live note</span>
+        <button type="button" className="gmn-zone-roll" onClick={(e) => { e.stopPropagation(); startRoll(index); }}>
+          <Sym name="abilities" className="gmn-zone-ico" />roll
+        </button>
       </div>
     );
   };
@@ -713,6 +851,8 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
             <button className="gmn-notedel" title="delete note" onClick={() => removeBlock(b)}>✕</button>
           </div>
         );
+      case "roll":
+        return <GmRollLine block={b} onReroll={() => reroll(b)} onDelete={() => removeBlock(b)} />;
       default:
         return null;
     }
@@ -785,8 +925,8 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
         <div className="gmn-panel">
           <div className="gmn-topbar">
             <div className="gmn-seg">
-              <span className={`gmn-seg-opt${isPrep ? " on" : ""}`} onClick={() => { setMode("prep"); setComposerAt(null); }}>prep</span>
-              <span className={`gmn-seg-opt${!isPrep ? " on" : ""}`} onClick={() => { setMode("run"); setMenuAt(null); setLinkPickerAt(null); }}>run</span>
+              <span className={`gmn-seg-opt${isPrep ? " on" : ""}`} onClick={() => { setMode("prep"); setComposerAt(null); setRollAt(null); }}>prep</span>
+              <span className={`gmn-seg-opt${!isPrep ? " on" : ""}`} onClick={() => { setMode("run"); setMenuAt(null); setComposerAt(null); setRollAt(null); setLinkPickerAt(null); }}>run</span>
             </div>
             <span className="gmn-modehint">{isPrep ? "add or edit blocks" : "click anywhere to add a note"}</span>
             <div style={{ marginLeft: "auto", position: "relative" }}>
@@ -826,10 +966,10 @@ export function GmNotes({ scenarioId, initialPages, initialPageId, onPageChange,
                 {renderZone(0)}
                 {active.blocks.map((b, i) => (
                   <div key={b.id} style={{ position: "relative" }}>
-                    <div onClick={!isPrep && b.type !== "note" ? () => startNote(i + 1) : undefined} style={{ position: "relative", cursor: !isPrep ? "text" : "default" }}>
+                    <div onClick={!isPrep && !isLive(b) ? () => startNote(i + 1) : undefined} style={{ position: "relative", cursor: !isPrep && b.type !== "roll" ? "text" : "default" }}>
                       {renderBlock(b)}
                     </div>
-                    {isPrep && b.type !== "note" && (
+                    {isPrep && !isLive(b) && (
                       <button className="gmn-blockdel" title="delete block" onClick={() => removeBlock(b)}>✕</button>
                     )}
                     {renderZone(i + 1)}

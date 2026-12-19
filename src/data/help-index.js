@@ -502,7 +502,8 @@ export const HELP_INDEX = [
     go: { tab: "gmnotes" },
     desc:
       "in prep mode, blocks can be inserted, edited, and deleted. in run mode the prepared text is " +
-      "locked, and clicking anywhere in the document adds a live note at that position.",
+      "locked. clicking anywhere in the document adds a live note at that position, and hovering a " +
+      "gap between blocks also offers a party roll.",
   },
   {
     id: "blocks",
@@ -531,6 +532,20 @@ export const HELP_INDEX = [
       "in run mode, click between blocks or on a “＋ live note” zone to write a note. enter saves " +
       "it, escape cancels. each note is stamped with the time it was written, and can be edited or " +
       "deleted in either mode.",
+  },
+  {
+    id: "quick-rolls",
+    tab: "gmnotes",
+    title: "quick rolls",
+    short: "roll one check for the whole party",
+    sym: "die",
+    r: [26, 81, 61, 9],
+    go: { tab: "gmnotes" },
+    desc:
+      "in run mode, hover between blocks and click “roll”. pick perception, a save or a skill, " +
+      "add a dc if there is one, and press enter. every imported character gets a d20 plus their " +
+      "modifier, saved in the page as a line sorted high to low. under a skill check the type and " +
+      "dc are filled in for you. use it for secret checks. ↻ rolls again, ✕ deletes.",
   },
   {
     id: "note-links",
